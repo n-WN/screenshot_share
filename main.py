@@ -105,7 +105,7 @@ async def send_notification_async(analysis_text: str) -> None:
         
         # 发送通知
         await notifier.send(
-            title="截图分析完成",
+            title="重回正轨！",
             message=notification_text,
             urgency=Urgency.Normal
         )
@@ -146,8 +146,8 @@ def send_notification(analysis_text: DecisionNote) -> None:
             
         except RuntimeError:
             # 没有运行中的事件循环，可以直接使用asyncio.run
-            # asyncio.run(send_notification_async(str(analysis_text.model_dump())))
-            pass
+            if analysis_text.need_notification:
+                asyncio.run(send_notification_async(analysis_text.content))
             
     except Exception as e:
         logger.error(f"发送桌面通知失败: {str(e)}")
