@@ -67,7 +67,7 @@ class LLMAnalyzer:
     
     def decision(self, image_path: str) -> DecisionNote:
         a = self.analyze_img(image_path)
-        r = b.Decision(str(a.model_dump()), target="编写一个全栈应用")
+        r = b.Decision(str(a.model_dump()), target="专心打游戏")
         return r
     
     def analyze_screenshot(self, image_path: str) -> Optional[Dict[str, Any]]:
