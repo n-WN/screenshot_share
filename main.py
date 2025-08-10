@@ -5,10 +5,12 @@ import os
 import time
 import logging
 import schedule
+import asyncio
 from datetime import datetime
 from PIL import ImageGrab
 from typing import List, Dict, Any
 from call_llm import analyze_image
+from desktop_notifier import DesktopNotifier, Urgency
 
 # 配置参数
 INTERVAL_MINUTES = 1  # 截图间隔（分钟）
@@ -23,6 +25,12 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# 初始化桌面通知器
+notifier = DesktopNotifier(
+    app_name="Screenshot Analyzer",
+    app_icon=None  # 可以设置应用图标路径
+)
+
 # 内存中的上下文存储
 screenshot_context: List[Dict[str, Any]] = []
 
@@ -31,7 +39,7 @@ def take_screenshot() -> str:
     捕获屏幕截图并保存到本地文件
     
     Returns:
-        截图文件路径，失败时返回None
+        截图文件路径，失败时返回空字符串
     """
     try:
         # 生成带时间戳的文件名
@@ -84,6 +92,66 @@ def get_context_summary() -> Dict[str, Any]:
         "context_size_limit": MAX_CONTEXT_SIZE
     }
 
+async def send_notification_async(analysis_text: str) -> None:
+    """
+    发送桌面通知（异步）
+    
+    Args:
+        analysis_text: LLM分析结果文本
+    """
+    try:
+        # 截取分析文本的前200个字符作为通知内容
+        notification_text = analysis_text[:200]
+        if len(analysis_text) > 200:
+            notification_text += "..."
+        
+        # 发送通知
+        await notifier.send(
+            title="截图分析完成",
+            message=notification_text,
+            urgency=Urgency.Normal
+        )
+        
+        logger.info("桌面通知已发送")
+        
+    except Exception as e:
+        logger.error(f"发送桌面通知失败: {str(e)}")
+
+def send_notification(analysis_text: str) -> None:
+    """
+    发送桌面通知（同步包装器）
+    
+    Args:
+        analysis_text: LLM分析结果文本
+    """
+    try:
+        # 检查是否已有运行中的事件循环
+        try:
+            loop = asyncio.get_running_loop()
+            # 如果有运行中的循环，使用线程来运行异步函数
+            import threading
+            import concurrent.futures
+            
+            def run_in_thread():
+                # 在新线程中创建新的事件循环
+                new_loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(new_loop)
+                try:
+                    new_loop.run_until_complete(send_notification_async(analysis_text))
+                finally:
+                    new_loop.close()
+            
+            thread = threading.Thread(target=run_in_thread)
+            thread.start()
+            thread.join(timeout=5)  # 最多等待5秒
+            
+        except RuntimeError:
+            # 没有运行中的事件循环，可以直接使用asyncio.run
+            asyncio.run(send_notification_async(analysis_text))
+            
+    except Exception as e:
+        logger.error(f"发送桌面通知失败: {str(e)}")
+
 def screenshot_and_analyze():
     """
     执行截图并进行LLM分析的完整流程
@@ -103,7 +171,10 @@ def screenshot_and_analyze():
         add_to_context(analysis_result)
         logger.info(f"截图分析完成: {analysis_result['analysis'][:100]}...")
         
-        # 4. 打印上下文摘要
+        # 4. 发送桌面通知
+        send_notification(analysis_result['analysis'])
+        
+        # 5. 打印上下文摘要
         summary = get_context_summary()
         logger.info(f"上下文摘要: {summary['total_screenshots']}张截图已分析")
     else:
