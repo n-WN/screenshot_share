@@ -9,6 +9,7 @@ import asyncio
 from datetime import datetime
 from PIL import ImageGrab
 from typing import List, Dict, Any
+from baml_client.types import DecisionNote
 from call_llm import analyze_image
 from desktop_notifier import DesktopNotifier, Urgency
 
@@ -60,7 +61,7 @@ def take_screenshot() -> str:
         logger.error(f"截图失败: {str(e)}")
         return ""
 
-def add_to_context(analysis_result: Dict[str, Any]) -> None:
+def add_to_context(analysis_result: DecisionNote) -> None:
     """
     将分析结果添加到内存上下文中
     
@@ -68,9 +69,6 @@ def add_to_context(analysis_result: Dict[str, Any]) -> None:
         analysis_result: LLM分析结果
     """
     global screenshot_context
-    
-    # 添加到上下文
-    screenshot_context.append(analysis_result)
     
     # 如果超过最大数量，删除最旧的记录
     if len(screenshot_context) > MAX_CONTEXT_SIZE:
@@ -117,7 +115,7 @@ async def send_notification_async(analysis_text: str) -> None:
     except Exception as e:
         logger.error(f"发送桌面通知失败: {str(e)}")
 
-def send_notification(analysis_text: str) -> None:
+def send_notification(analysis_text: DecisionNote) -> None:
     """
     发送桌面通知（同步包装器）
     
@@ -137,7 +135,8 @@ def send_notification(analysis_text: str) -> None:
                 new_loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(new_loop)
                 try:
-                    new_loop.run_until_complete(send_notification_async(analysis_text))
+                    if analysis_text.need_notification:
+                        new_loop.run_until_complete(send_notification_async(analysis_text.content))
                 finally:
                     new_loop.close()
             
@@ -147,7 +146,8 @@ def send_notification(analysis_text: str) -> None:
             
         except RuntimeError:
             # 没有运行中的事件循环，可以直接使用asyncio.run
-            asyncio.run(send_notification_async(analysis_text))
+            # asyncio.run(send_notification_async(str(analysis_text.model_dump())))
+            pass
             
     except Exception as e:
         logger.error(f"发送桌面通知失败: {str(e)}")
@@ -169,10 +169,9 @@ def screenshot_and_analyze():
     if analysis_result:
         # 3. 添加到上下文
         add_to_context(analysis_result)
-        logger.info(f"截图分析完成: {analysis_result['analysis'][:100]}...")
         
         # 4. 发送桌面通知
-        send_notification(analysis_result['analysis'])
+        send_notification(analysis_result)
         
         # 5. 打印上下文摘要
         summary = get_context_summary()

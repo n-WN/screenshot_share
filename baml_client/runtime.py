@@ -253,4 +253,4 @@ class DoNotUseDirectlyCallManager:
             resolved_options.client_registry,
             # env_vars
             resolved_options.env_vars,
-        )
+        )

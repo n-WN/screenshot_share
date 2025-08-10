@@ -5,7 +5,9 @@ class ScreenshotAnysis {
 }
 
 class DecisionNote {
-    need_notification bool
+    need_notification bool @description(#"
+      如果用户走神，偏离目标的话，就设置为 true，否则为 false
+    "#)
     content string
 }
 
@@ -29,13 +31,15 @@ function Anysis(screen_shot: image) -> ScreenshotAnysis {
   "#
 }
 
-function Decision(content: string) -> DecisionNote {
+function Decision(content: string, target: string) -> DecisionNote {
   client Gemini
   prompt #"
     你是一个用户的目标提醒器。
     请分析用户的操作是否符合他的目标，并返回对应的输出。
     用户当前的操作是：
     {{content}}
+
+    用户的目标是：{{target}}
 
     {{ctx.output_format}}
   "#

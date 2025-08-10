@@ -3,3 +3,5 @@ requests==2.31.0
 schedule==1.2.1 
 openai==1.99.6
 desktop-notifier==6.2.0
+python-dotenv
+baml-py==0.202.1

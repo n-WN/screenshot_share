@@ -80,11 +80,11 @@ class BamlAsyncClient:
             "screen_shot": screen_shot,
         })
         return typing.cast(types.ScreenshotAnysis, result.cast_to(types, types, stream_types, False, __runtime__))
-    async def Decision(self, content: str,
+    async def Decision(self, content: str,target: str,
         baml_options: BamlCallOptions = {},
     ) -> types.DecisionNote:
         result = await self.__options.merge_options(baml_options).call_function_async(function_name="Decision", args={
-            "content": content,
+            "content": content,"target": target,
         })
         return typing.cast(types.DecisionNote, result.cast_to(types, types, stream_types, False, __runtime__))
     
@@ -108,11 +108,11 @@ class BamlStreamClient:
           lambda x: typing.cast(types.ScreenshotAnysis, x.cast_to(types, types, stream_types, False, __runtime__)),
           ctx,
         )
-    def Decision(self, content: str,
+    def Decision(self, content: str,target: str,
         baml_options: BamlCallOptions = {},
     ) -> baml_py.BamlStream[stream_types.DecisionNote, types.DecisionNote]:
         ctx, result = self.__options.merge_options(baml_options).create_async_stream(function_name="Decision", args={
-            "content": content,
+            "content": content,"target": target,
         })
         return baml_py.BamlStream[stream_types.DecisionNote, types.DecisionNote](
           result,
@@ -135,11 +135,11 @@ class BamlHttpRequestClient:
             "screen_shot": screen_shot,
         }, mode="request")
         return result
-    async def Decision(self, content: str,
+    async def Decision(self, content: str,target: str,
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
         result = await self.__options.merge_options(baml_options).create_http_request_async(function_name="Decision", args={
-            "content": content,
+            "content": content,"target": target,
         }, mode="request")
         return result
     
@@ -157,13 +157,13 @@ class BamlHttpStreamRequestClient:
             "screen_shot": screen_shot,
         }, mode="stream")
         return result
-    async def Decision(self, content: str,
+    async def Decision(self, content: str,target: str,
         baml_options: BamlCallOptions = {},
     ) -> baml_py.baml_py.HTTPRequest:
         result = await self.__options.merge_options(baml_options).create_http_request_async(function_name="Decision", args={
-            "content": content,
+            "content": content,"target": target,
         }, mode="stream")
         return result
     
 
-b = BamlAsyncClient(DoNotUseDirectlyCallManager({}))
+b = BamlAsyncClient(DoNotUseDirectlyCallManager({}))

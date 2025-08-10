@@ -8,6 +8,9 @@ from openai import OpenAI
 from typing import Optional, Dict, Any
 from dotenv import load_dotenv
 
+from baml_client.sync_client import b
+from baml_client.types import ScreenshotAnysis, DecisionNote
+
 load_dotenv()
 
 # 配置日志
@@ -56,6 +59,16 @@ class LLMAnalyzer:
         except Exception as e:
             logger.error(f"图片编码失败: {str(e)}")
             raise
+        
+    def analyze_img(self, image_path: str) -> ScreenshotAnysis:
+        from baml_py import Image
+        r = b.Anysis(Image.from_base64('image/png', self.encode_image(image_path)))
+        return r
+    
+    def decision(self, image_path: str) -> DecisionNote:
+        a = self.analyze_img(image_path)
+        r = b.Decision(str(a.model_dump()), target="编写一个全栈应用")
+        return r
     
     def analyze_screenshot(self, image_path: str) -> Optional[Dict[str, Any]]:
         """
@@ -133,7 +146,7 @@ def get_analyzer() -> LLMAnalyzer:
         _analyzer = LLMAnalyzer()
     return _analyzer
 
-def analyze_image(image_path: str) -> Optional[Dict[str, Any]]:
+def analyze_image(image_path: str) -> DecisionNote | None:
     """
     分析图片的便捷函数
     
@@ -145,7 +158,7 @@ def analyze_image(image_path: str) -> Optional[Dict[str, Any]]:
     """
     try:
         analyzer = get_analyzer()
-        return analyzer.analyze_screenshot(image_path)
+        return analyzer.decision(image_path)
     except Exception as e:
         logger.error(f"获取分析器失败: {str(e)}")
         return None
