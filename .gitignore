@@ -28,4 +28,5 @@ env/
 screenshots/
 config.py
 
-
+# Env
+.env
