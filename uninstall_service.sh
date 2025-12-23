@@ -17,7 +17,7 @@ else
 fi
 
 # 检查是否还有运行中的进程
-PID=$(ps aux | grep "screenshot_sender.py" | grep -v grep | awk '{print $2}')
+PID=$(ps aux | grep "screenshot_share.screenshot_sender" | grep -v grep | awk '{print $2}')
 if [ ! -z "$PID" ]; then
     echo "发现正在运行的截图程序进程 (PID: $PID)"
     read -p "是否要结束该进程？(y/n): " answer

@@ -1,109 +1,191 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+from __future__ import annotations
+
+import argparse
+import base64
 import os
+import subprocess
+import sys
 import time
-import logging
-import schedule
+import uuid
 from datetime import datetime
-from PIL import ImageGrab
-import requests
-import config
+from pathlib import Path
+from typing import Any, Dict, Optional
 
-# 配置日志
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[logging.StreamHandler()]
+if __package__ in {None, ""}:
+    raise SystemExit("Run from repo root: python3 -m screenshot_share.screenshot_sender ...")
+
+from av_transport.net import is_loopback_host  # noqa: E402
+from av_transport.sync_client import AvSyncClient, ConnectOptions, now_ms, new_id  # noqa: E402
+
+
+def screencapture_to_file(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["/usr/sbin/screencapture", "-x", "-t", "png", str(path)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+_TEST_PNG_1X1 = base64.b64decode(
+    b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/azm1v8AAAAASUVORK5CYII="
 )
-logger = logging.getLogger(__name__)
 
-def take_screenshot():
-    """
-    捕获屏幕截图并保存到临时文件
-    """
+
+def load_config_defaults() -> Dict[str, Any]:
+    defaults: Dict[str, Any] = {}
     try:
-        # 生成带时间戳的文件名
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"screenshot_{timestamp}.png"
-        
-        # 确保存储截图的目录存在
-        os.makedirs('screenshots', exist_ok=True)
-        filepath = os.path.join('screenshots', filename)
-        
-        # 捕获屏幕截图
-        screenshot = ImageGrab.grab()
-        screenshot.save(filepath)
-        logger.info(f"截图已保存: {filepath}")
-        
-        return filepath
-    except Exception as e:
-        logger.error(f"截图失败: {str(e)}")
-        return None
+        from . import config as cfg  # type: ignore
 
-def send_to_telegram(filepath):
-    """
-    通过Telegram API发送截图
-    """
-    if not filepath or not os.path.exists(filepath):
-        logger.error("文件路径无效或文件不存在")
-        return False
-    
+        defaults["host"] = getattr(cfg, "AV_PLATFORM_HOST", None)
+        defaults["port"] = getattr(cfg, "AV_PLATFORM_PORT", None)
+        defaults["token"] = getattr(cfg, "AV_TOKEN", None)
+        defaults["session_id"] = getattr(cfg, "AV_SESSION_ID", None)
+        defaults["interval_s"] = getattr(cfg, "INTERVAL_SECONDS", None)
+        defaults["on_start"] = getattr(cfg, "SCREENSHOT_ON_START", None)
+        defaults["delete_after_send"] = getattr(cfg, "DELETE_AFTER_SEND", None)
+        defaults["save_dir"] = getattr(cfg, "SAVE_DIR", None)
+    except Exception:
+        pass
+    return {k: v for k, v in defaults.items() if v is not None}
+
+
+def parse_args() -> argparse.Namespace:
+    cfg = load_config_defaults()
+
+    def _env(name: str) -> Optional[str]:
+        value = os.environ.get(name)
+        return value.strip() if value else None
+
+    parser = argparse.ArgumentParser(description="定时截图并实时同步到对端平台（TCP 自定义协议）")
+    parser.add_argument("--host", default=cfg.get("host") or _env("AV_PLATFORM_HOST") or "127.0.0.1")
+    parser.add_argument("--port", type=int, default=int(cfg.get("port") or _env("AV_PLATFORM_PORT") or 8765))
+    parser.add_argument("--token", default=cfg.get("token") or _env("AV_TOKEN") or "", help="共享 token（建议配合 TLS）")
+    parser.add_argument("--session-id", default=cfg.get("session_id") or _env("AV_SESSION_ID") or "", help="会话 id（为空则自动生成）")
+    parser.add_argument("--tls", action=argparse.BooleanOptionalAction, default=False, help="启用 TLS")
+    parser.add_argument("--tls-insecure", action=argparse.BooleanOptionalAction, default=False, help="跳过 TLS 证书校验（仅自签名联调）")
+    parser.add_argument("--tls-ca", default=_env("AV_TLS_CA") or "", help="TLS CA 文件（PEM）")
+    parser.add_argument("--tls-server-name", default=_env("AV_TLS_SERVER_NAME") or "", help="TLS SNI/校验域名")
+    parser.add_argument("--unsafe-plain", action="store_true", help="允许非 localhost 明文传输（不安全，不推荐）")
+    parser.add_argument("--interval", type=float, default=float(cfg.get("interval_s") or _env("INTERVAL_SECONDS") or 10.0))
+    parser.add_argument("--once", action="store_true", help="只发送一次并退出")
+    parser.add_argument("--count", type=int, default=0, help="发送 N 次后退出（0=无限）")
+    parser.add_argument(
+        "--on-start",
+        action=argparse.BooleanOptionalAction,
+        default=bool(cfg.get("on_start", True)),
+        help="启动时是否先发送一次",
+    )
+    parser.add_argument(
+        "--delete-after-send",
+        action=argparse.BooleanOptionalAction,
+        default=bool(cfg.get("delete_after_send", True)),
+        help="发送成功后是否删除本地截图",
+    )
+    parser.add_argument("--save-dir", default=str(cfg.get("save_dir") or "screenshots"))
+    parser.add_argument("--test-image", action="store_true", help="不截屏，发送内置 1x1 PNG（用于本地联调）")
+    return parser.parse_args()
+
+
+def send_screenshot(client: AvSyncClient, *, image_bytes: bytes, name: str) -> str:
+    msg_id = new_id()
+    ack = client.request_ack(
+        {
+            "v": 1,
+            "type": "screenshot",
+            "id": msg_id,
+            "ts": now_ms(),
+            "client": "screenshot_share",
+            "format": "png",
+            "name": name,
+        },
+        image_bytes,
+    )
+    if not ack.get("ok"):
+        raise RuntimeError(f"server error: {ack.get('error')}")
+    return str(ack.get("path") or "")
+
+
+def prepare_screenshot_bytes(args: argparse.Namespace) -> tuple[bytes, str, Optional[Path]]:
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    if args.test_image:
+        image_bytes = _TEST_PNG_1X1
+        name = f"test_{ts}.png"
+        local_path: Optional[Path] = None
+    else:
+        name = f"screenshot_{ts}.png"
+        local_path = Path(args.save_dir) / name
+        screencapture_to_file(local_path)
+        image_bytes = local_path.read_bytes()
+    return image_bytes, name, local_path
+
+
+def send_one(args: argparse.Namespace, client: AvSyncClient) -> None:
+    image_bytes, name, local_path = prepare_screenshot_bytes(args)
+    saved_path = send_screenshot(client, image_bytes=image_bytes, name=name)
+    print(f"[screenshot_share] sent {name} -> {saved_path}")
+
+    if local_path and args.delete_after_send:
+        try:
+            local_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def main() -> int:
+    args = parse_args()
+
+    if args.count < 0:
+        print("--count must be >= 0", file=sys.stderr)
+        return 2
+    if not args.once and args.count != 1 and args.interval <= 0:
+        print("--interval must be > 0", file=sys.stderr)
+        return 2
+    if not args.token:
+        print("--token (or env AV_TOKEN) is required", file=sys.stderr)
+        return 2
+    if not args.tls and not args.unsafe_plain and not is_loopback_host(args.host):
+        print("refuse plain TCP to non-localhost; use --tls (recommended) or --unsafe-plain", file=sys.stderr)
+        return 2
+    if not args.session_id:
+        args.session_id = uuid.uuid4().hex
+
     try:
-        url = f"https://api.telegram.org/bot{config.BOT_TOKEN}/sendPhoto"
-        
-        with open(filepath, 'rb') as photo:
-            files = {'photo': photo}
-            data = {'chat_id': config.CHAT_ID}
-            response = requests.post(url, files=files, data=data)
-        
-        if response.status_code == 200:
-            logger.info(f"截图已成功发送到Telegram")
-            # 可选：发送成功后删除本地文件
-            if config.DELETE_AFTER_SEND:
-                os.remove(filepath)
-                logger.info(f"已删除本地文件: {filepath}")
-            return True
-        else:
-            logger.error(f"发送到Telegram失败: {response.text}")
-            return False
-    
-    except Exception as e:
-        logger.error(f"发送到Telegram时出错: {str(e)}")
-        return False
+        remaining = 1 if args.once else (args.count if args.count > 0 else None)
+        client = AvSyncClient(
+            ConnectOptions(
+                host=args.host,
+                port=args.port,
+                token=args.token,
+                client_name="screenshot_share",
+                session_id=args.session_id,
+                tls=bool(args.tls),
+                tls_server_name=(args.tls_server_name or None),
+                tls_ca_file=(args.tls_ca or None),
+                tls_insecure=bool(args.tls_insecure),
+            )
+        )
+        try:
+            if args.on_start and (remaining is None or remaining > 0):
+                send_one(args, client)
+                if remaining is not None:
+                    remaining -= 1
 
-def screenshot_and_send():
-    """
-    捕获屏幕截图并发送到Telegram
-    """
-    filepath = take_screenshot()
-    if filepath:
-        send_to_telegram(filepath)
+            while remaining is None or remaining > 0:
+                time.sleep(args.interval)
+                send_one(args, client)
+                if remaining is not None:
+                    remaining -= 1
+        finally:
+            client.close()
+    except KeyboardInterrupt:
+        print("\n[screenshot_share] stopped")
+        return 0
 
-def start_scheduler():
-    """
-    启动定时任务
-    """
-    # 设置定时任务
-    schedule.every(config.INTERVAL_MINUTES).minutes.do(screenshot_and_send)
-    
-    logger.info(f"定时截图服务已启动，每{config.INTERVAL_MINUTES}分钟截图一次")
-    
-    # 立即执行一次
-    if config.SCREENSHOT_ON_START:
-        logger.info("启动时执行一次截图")
-        screenshot_and_send()
-    
-    # 持续运行定时任务
-    while True:
-        schedule.run_pending()
-        time.sleep(1)
 
 if __name__ == "__main__":
-    logger.info("启动截图发送程序")
-    try:
-        start_scheduler()
-    except KeyboardInterrupt:
-        logger.info("程序已手动停止")
-    except Exception as e:
-        logger.error(f"程序异常退出: {str(e)}") 
+    raise SystemExit(main())

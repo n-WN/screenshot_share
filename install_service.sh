@@ -2,6 +2,7 @@
 
 # 获取当前目录的绝对路径
 CURRENT_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO_ROOT=$(cd "${CURRENT_DIR}/.." && pwd)
 
 # 设置虚拟环境路径
 VENV_DIR="${CURRENT_DIR}/.venv"
@@ -29,8 +30,11 @@ cat > ~/Library/LaunchAgents/com.user.screenshot.plist << EOF
     <key>ProgramArguments</key>
     <array>
         <string>${PYTHON_PATH}</string>
-        <string>${CURRENT_DIR}/screenshot_sender.py</string>
+        <string>-m</string>
+        <string>screenshot_share.screenshot_sender</string>
     </array>
+    <key>WorkingDirectory</key>
+    <string>${REPO_ROOT}</string>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>

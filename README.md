@@ -1,115 +1,66 @@
-# 定时截图发送程序
+# 定时截图实时同步（localhost）
 
-这是一个在macOS上定时截图并将截图通过Telegram发送给指定用户的Python程序。
+在 macOS 上定时截图，并通过 TCP 自定义协议实时同步到本地对端平台 `av_platform`（用于联调验证“确实到达对端”）。
 
 ## 功能
 
-- 按设定的时间间隔自动截取全屏截图
-- 将截图通过Telegram机器人API发送给指定用户或群组
-- 可选择发送后自动删除本地截图文件
-- 程序启动时可选择立即执行一次截图
+- 按设定间隔自动全屏截图
+- 通过 TCP 发送到对端平台并等待 ACK
+- 发送成功后可选择删除本地文件
+- 支持 `--test-image`（不截屏，发送内置 PNG，便于在 localhost 做自动化测试）
 
-## 安装步骤
+## 运行（localhost）
 
-### 1. 克隆或下载此仓库
-
-```bash
-git clone <仓库URL>
-cd <仓库目录>
-```
-
-### 2. 使用uv安装依赖
-
-首先安装uv（如果尚未安装）:
+1) 启动对端平台：
 
 ```bash
-pip install uv
+TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+python3 -m av_platform.server --host 127.0.0.1 --port 8765 --out ./av_platform/received --token "$TOKEN"
 ```
 
-然后使用uv安装项目依赖:
+2) 发送截图：
 
 ```bash
-uv pip install -r requirements.txt
+python3 -m screenshot_share.screenshot_sender --host 127.0.0.1 --port 8765 --token "$TOKEN" --interval 2
 ```
 
-### 3. 创建Telegram机器人
-
-1. 在Telegram中搜索 `@BotFather` 并开始对话
-2. 发送 `/newbot` 命令并按照提示创建新机器人
-3. 记下BotFather提供的API令牌 (BOT_TOKEN)
-
-### 4. 获取目标用户或群组的Chat ID
-
-- 对于个人用户: 在Telegram中搜索 `@userinfobot`，发送任意消息，机器人将返回你的Chat ID
-- 对于群组: 将机器人添加到群组，访问 `https://api.telegram.org/bot<YOUR_BOT_TOKEN>/getUpdates` 查找群组ID
-
-### 5. 配置程序
-
-编辑 `config.py` 文件，设置以下参数:
-
-```python
-# Telegram机器人设置
-BOT_TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"  # 替换为你的机器人Token
-CHAT_ID = "YOUR_CHAT_ID"  # 替换为目标用户或群组的Chat ID
-
-# 截图设置
-INTERVAL_MINUTES = 10  # 截图间隔时间（分钟）
-SCREENSHOT_ON_START = True  # 程序启动时是否立即截图
-DELETE_AFTER_SEND = True  # 发送后是否删除本地截图文件
-```
-
-## 使用方法
-
-运行以下命令启动程序:
+只发送一次并退出：
 
 ```bash
-python screenshot_sender.py
+python3 -m screenshot_share.screenshot_sender --token "$TOKEN" --once
 ```
 
-程序将在后台运行，按照设定的间隔时间定期截图并发送到Telegram。
-
-按 `Ctrl+C` 可停止程序。
-
-## 设置开机自启
-
-### 使用 launchd (macOS推荐方式)
-
-1. 创建一个名为 `com.user.screenshot.plist` 的文件到 `~/Library/LaunchAgents/` 目录:
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.user.screenshot</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>/usr/bin/python3</string>
-        <string>/完整路径/screenshot_sender.py</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-    <key>StandardErrorPath</key>
-    <string>/tmp/screenshot.err</string>
-    <key>StandardOutPath</key>
-    <string>/tmp/screenshot.out</string>
-</dict>
-</plist>
-```
-
-2. 替换 `/完整路径/` 为程序实际路径。
-
-3. 加载服务:
+发送 N 次后退出：
 
 ```bash
-launchctl load ~/Library/LaunchAgents/com.user.screenshot.plist
+python3 -m screenshot_share.screenshot_sender --token "$TOKEN" --interval 2 --count 10
 ```
 
-## 注意事项
+联调用（不截屏，发送内置 1x1 PNG）：
 
-- 此程序需要获取屏幕截图权限，首次运行时macOS可能会请求授权
-- 确保你的电脑在截图期间处于开机状态
-- 考虑隐私问题，仅将截图发送到你信任的Telegram账号 
+```bash
+python3 -m screenshot_share.screenshot_sender --token "$TOKEN" --test-image --once
+```
+
+## 与音频同时持续（推荐）
+
+从仓库根目录一键启动：
+
+```bash
+python3 realtime_session.py --test
+```
+
+## TLS（可选）
+
+如果对端不在 localhost，请使用 TLS（`--tls`）或 SSH 隧道，避免明文被窃听。
+
+`screenshot_sender` 在 `--host` 非 localhost 时默认拒绝明文连接；如确实需要明文联调，请显式加 `--unsafe-plain`。
+
+## 可选配置
+
+- 环境变量：`AV_PLATFORM_HOST` / `AV_PLATFORM_PORT` / `INTERVAL_SECONDS`
+- 或复制 `config.example.py` 为 `config.py` 固定参数
+
+## 权限
+
+首次运行需要授予“屏幕录制/截屏”权限（系统可能会弹窗）。
